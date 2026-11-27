@@ -83,3 +83,5 @@ vite.config.js.timestamp*
 .DS_Store
 Thumbs.db
 ehthumbs.db
+
+backups/
