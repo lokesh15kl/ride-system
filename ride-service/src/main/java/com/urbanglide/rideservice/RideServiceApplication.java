@@ -972,12 +972,23 @@ public class RideServiceApplication {
 
     @Operation(summary = "Retrieve ride booking details by rideId")
     @GetMapping("/details/{rideId}")
-    public ResponseEntity<?> getRideDetails(@PathVariable("rideId") String rideId) {
+    public ResponseEntity<?> getRideDetails(
+            @PathVariable("rideId") String rideId,
+            @RequestHeader(value = "X-User-Id", required = false) String authUserId,
+            @RequestHeader(value = "X-User-Role", required = false) String authRole) {
         Optional<Ride> optionalRide = rideRepository.findByRideId(rideId);
-        if (optionalRide.isPresent()) {
-            return ResponseEntity.ok(optionalRide.get());
+        if (optionalRide.isEmpty()) {
+            return ResponseEntity.status(404).body(Map.of("error", "Ride not found"));
         }
-        return ResponseEntity.status(404).body(Map.of("error", "Ride not found"));
+        Ride ride = optionalRide.get();
+        if (authUserId != null && !authUserId.isBlank() && !"ADMIN".equalsIgnoreCase(authRole)) {
+            boolean isOwner = authUserId.equals(ride.getUserId())
+                    || (ride.getDriverId() != null && authUserId.equals(ride.getDriverId()));
+            if (!isOwner) {
+                return ResponseEntity.status(403).body(Map.of("error", "Access denied to this ride"));
+            }
+        }
+        return ResponseEntity.ok(ride);
     }
 }
 

@@ -721,4 +721,21 @@ class RideServiceApplicationTests {
                 .andExpect(jsonPath("$.activeRides").value(0))
                 .andExpect(jsonPath("$.completedRides").value(0));
     }
+
+    @Test
+    @Order(95)
+    void testRideDetails_EnforcesOwnership() throws Exception {
+        Ride ride = createRide("ACCEPTED", "driver1"); // userId = rider1
+
+        mockMvc.perform(get("/api/rides/details/{rideId}", ride.getRideId())
+                        .header("X-User-Id", "other_rider")
+                        .header("X-User-Role", "RIDER"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/rides/details/{rideId}", ride.getRideId())
+                        .header("X-User-Id", "rider1")
+                        .header("X-User-Role", "RIDER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rideId").value(ride.getRideId()));
+    }
 }
