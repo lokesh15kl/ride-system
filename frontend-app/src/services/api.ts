@@ -52,6 +52,18 @@ export const apiService = {
     login: (data: any) => apiClient.post('/auth/login', null, { params: data }),
     register: (data: any) => apiClient.post('/auth/register', null, { params: data }),
     bookRide: (data: any) => USE_MOCK ? mockRideService.bookRide(data) : apiClient.post('/rides/book', null, { params: data }),
+    bookScheduledRide: (data: any) => apiClient.post('/rides/scheduled/book', data),
+    getAvailableScheduledRides: () => apiClient.get('/rides/scheduled/available'),
+    acceptScheduledRide: (rideId: string, driverId: string) => apiClient.post('/rides/scheduled/accept', null, { params: { rideId, driverId } }),
+    getUserScheduledRides: (userId: string) => apiClient.get('/rides/scheduled/user', { params: { userId } }),
+    getDriverScheduledRides: (driverId: string) => apiClient.get('/rides/scheduled/driver', { params: { driverId } }),
+    getOutstationEstimate: (params: any) => apiClient.get('/rides/outstation/estimate', { params }),
+    bookOutstationRide: (data: any) => apiClient.post('/rides/outstation/book', data),
+    getRideDetails: (rideId: string) => apiClient.get(`/rides/details/${rideId}`),
+    getUserRides: (userId?: string) => apiClient.get('/rides/user', { params: userId ? { userId } : undefined }),
+    getUserSummary: (userId?: string) => apiClient.get('/rides/user/summary', { params: userId ? { userId } : undefined }),
+    getUserScheduledDashboardRides: (userId?: string) => apiClient.get('/rides/user/scheduled', { params: userId ? { userId } : undefined }),
+    getUserCompletedRides: (userId?: string) => apiClient.get('/rides/user/completed', { params: userId ? { userId } : undefined }),
     getNearbyDrivers: (lat: number, lng: number, type: string) => USE_MOCK ? mockRideService.getNearbyDrivers(lat, lng, type) : apiClient.get('/rides/nearby-drivers', { params: { latitude: lat, longitude: lng, vehicleType: type } }),
     payForRide: (rideId: string) => USE_MOCK ? mockRideService.processPayment(rideId) : apiClient.post('/rides/pay', null, { params: { rideId: rideId } }),
     getLiveTracker: (rideId: string) => apiClient.get(`/rides/track/${rideId}`), // Public endpoint (Ola/Rapido style)
@@ -67,6 +79,9 @@ export const apiService = {
 
     // Auth & Users
     getAllUsers: () => apiClient.get('/auth/users'),
+
+    // Payments
+    getAllPayments: () => apiClient.get('/payments/all'),
 
     // Drivers
     registerDriver: (driverId: string, name: string, vehicleType: string) => apiClient.post('/drivers/register', null, { params: { driverId, name, vehicleType } }),

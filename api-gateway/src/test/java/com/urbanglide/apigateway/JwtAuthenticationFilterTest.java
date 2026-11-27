@@ -236,4 +236,38 @@ class JwtAuthenticationFilterTest {
         // Must return 403 FORBIDDEN because the JWT role is RIDER, ignoring header
         assertEquals(HttpStatus.FORBIDDEN, exchange.getResponse().getStatusCode());
     }
+
+    @Test
+    void testScheduledAccept_RiderRole_Returns403() {
+        String token = generateToken("rider1", "RIDER");
+        MockServerHttpRequest request = MockServerHttpRequest.post("/api/rides/scheduled/accept")
+                .header("Authorization", "Bearer " + token)
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        filter.filter(exchange, ex -> Mono.empty()).block();
+        assertEquals(HttpStatus.FORBIDDEN, exchange.getResponse().getStatusCode());
+    }
+
+    @Test
+    void testScheduledBook_MissingToken_Returns401() {
+        MockServerHttpRequest request = MockServerHttpRequest.post("/api/rides/scheduled/book").build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        filter.filter(exchange, ex -> Mono.empty()).block();
+        assertEquals(HttpStatus.UNAUTHORIZED, exchange.getResponse().getStatusCode());
+    }
+
+    @Test
+    void testAdminEndpoints_NonAdmin_Returns403() {
+        String riderToken = generateToken("rider1", "RIDER");
+        for (String path : new String[]{"/api/rides/all", "/api/drivers/all", "/api/payments/all", "/api/auth/users"}) {
+            MockServerHttpRequest request = MockServerHttpRequest.get(path)
+                    .header("Authorization", "Bearer " + riderToken)
+                    .build();
+            MockServerWebExchange exchange = MockServerWebExchange.from(request);
+            filter.filter(exchange, ex -> Mono.empty()).block();
+            assertEquals(HttpStatus.FORBIDDEN, exchange.getResponse().getStatusCode(), "Expected 403 for " + path);
+        }
+    }
 }

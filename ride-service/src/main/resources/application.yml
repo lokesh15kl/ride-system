@@ -29,3 +29,16 @@ management:
     web:
       exposure:
         include: health,info
+
+urbanglide:
+  pricing:
+    local:
+      base-fare: 50.0
+      rate-per-km: 15.0
+      default-distance-km: 5.0
+    outstation:
+      base-fare: 250.0
+      rate-per-km: 18.0
+      default-distance-km: 120.0
+      min-billable-km: 50.0
+      round-trip-multiplier: 2.0

@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Activity, MapPin, Power, CheckCircle2, ChevronRight, DollarSign, LocateFixed, Navigation } from 'lucide-react';
-import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { Activity, Power, CheckCircle2, LocateFixed, Navigation, Calendar, Clock, Compass, RefreshCw } from 'lucide-react';
 import { apiService } from '../services/api';
 import RideMap from '../components/RideMap';
 
@@ -21,6 +20,11 @@ export default function DriverDashboard() {
     const [lastCompletedRide, setLastCompletedRide] = useState<any>(null);
     const [completingRide, setCompletingRide] = useState(false);
     const [driverStats, setDriverStats] = useState({ yield: 0, completed: 0 });
+    const [availableScheduled, setAvailableScheduled] = useState<any[]>([]);
+    const [myScheduled, setMyScheduled] = useState<any[]>([]);
+    const [driverProfile, setDriverProfile] = useState<any>(null);
+    const [profileLoaded, setProfileLoaded] = useState(false);
+    const [scheduledMsg, setScheduledMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
     // Secure extraction of driverId from token
     const getDriverId = () => {
@@ -33,6 +37,32 @@ export default function DriverDashboard() {
         } catch (e) { }
         return 'DRV-1';
     };
+
+    const fetchScheduledRides = async () => {
+        try {
+            const driverId = getDriverId();
+            const [availRes, myRes, profileRes] = await Promise.all([
+                apiService.getAvailableScheduledRides(),
+                apiService.getDriverScheduledRides(driverId),
+                apiService.getDriverStatus(driverId).catch(() => ({ data: null }))
+            ]);
+            setAvailableScheduled(availRes.data || []);
+            setMyScheduled(myRes.data || []);
+            if (profileRes?.data) {
+                setDriverProfile(profileRes.data);
+            }
+        } catch (e) {
+            console.error('Failed to fetch scheduled rides', e);
+        } finally {
+            setProfileLoaded(true);
+        }
+    };
+
+    useEffect(() => {
+        fetchScheduledRides();
+        const schTimer = setInterval(fetchScheduledRides, 8000);
+        return () => clearInterval(schTimer);
+    }, []);
 
     useEffect(() => {
         let timer: NodeJS.Timeout | null = null;
@@ -62,18 +92,21 @@ export default function DriverDashboard() {
                     setDriverStats({ yield: yieldValue, completed: completedRides.length });
 
                     const myActiveRide = allRides.find((r: any) =>
-                        ['ACCEPTED', 'DRIVER_APPROACHING', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(r.status)
+                        (r.bookingType !== 'SCHEDULED' && ['ACCEPTED', 'DRIVER_APPROACHING', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(r.status)) ||
+                        (r.bookingType === 'SCHEDULED' && ['DRIVER_APPROACHING', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(r.status))
                     );
 
                     if (myActiveRide) {
                         setActiveRide({
                             rideId: myActiveRide.rideId,
                             status: myActiveRide.status,
-                            distance: 'Tracking...',
+                            distance: myActiveRide.estimatedDistanceKm ? `${myActiveRide.estimatedDistanceKm} km` : 'Tracking...',
                             eta: 'Live',
                             fare: `₹${myActiveRide.amount?.toFixed(2)}`,
                             pickup: myActiveRide.source || 'Unknown Location',
                             dropoff: myActiveRide.destination || 'Unknown Dropoff',
+                            rideType: myActiveRide.rideType || 'LOCAL',
+                            tripType: myActiveRide.tripType,
                             passengerPos: myActiveRide.sourceLatitude ? { lat: myActiveRide.sourceLatitude, lng: myActiveRide.sourceLongitude } : null,
                             destinationPos: myActiveRide.destinationLatitude ? { lat: myActiveRide.destinationLatitude, lng: myActiveRide.destinationLongitude } : null
                         });
@@ -88,12 +121,10 @@ export default function DriverDashboard() {
                         const res = await apiService.getRequestedRides();
                         const reqs = res.data || [];
                         if (reqs.length > 0) {
-                            // Filter for rides that truly need dispatch (could add vehicleType checks if it was stored locally, but we rely on backend for now)
-                            const r = reqs[reqs.length - 1]; // pick the most recent one for the broadcast!
+                            const r = reqs[reqs.length - 1];
 
-                            // Simple Haversine logic or fallback
-                            let distDisplay = 'Calculating...';
-                            if (r.sourceLatitude && r.sourceLongitude && r.destinationLatitude && r.destinationLongitude) {
+                            let distDisplay = r.estimatedDistanceKm ? `${r.estimatedDistanceKm} km` : 'Calculating...';
+                            if (!r.estimatedDistanceKm && r.sourceLatitude && r.sourceLongitude && r.destinationLatitude && r.destinationLongitude) {
                                 const dLat = (r.destinationLatitude - r.sourceLatitude) * (Math.PI / 180);
                                 const dLon = (r.destinationLongitude - r.sourceLongitude) * (Math.PI / 180);
                                 const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(r.sourceLatitude * (Math.PI / 180)) * Math.cos(r.destinationLatitude * (Math.PI / 180)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
@@ -105,10 +136,14 @@ export default function DriverDashboard() {
                             setRequest({
                                 rideId: r.rideId,
                                 distance: distDisplay,
-                                eta: 'N/A', // Dynamic tracking typically uses external APIs
+                                eta: r.rideType === 'OUTSTATION' ? 'Outstation' : 'N/A',
                                 fare: `₹${r.amount?.toFixed(2)}`,
                                 pickup: r.source || 'Unknown Location',
                                 dropoff: r.destination || 'Unknown Dropoff',
+                                rideType: r.rideType || 'LOCAL',
+                                tripType: r.tripType,
+                                returnDate: r.returnDate,
+                                scheduledPickupTime: r.scheduledPickupTime,
                                 passengerPos: r.sourceLatitude ? { lat: r.sourceLatitude, lng: r.sourceLongitude } : null,
                                 destinationPos: r.destinationLatitude ? { lat: r.destinationLatitude, lng: r.destinationLongitude } : null
                             });
@@ -200,14 +235,65 @@ export default function DriverDashboard() {
         }
     };
 
+    const handleAcceptScheduledRide = async (rideId: string) => {
+        setScheduledMsg(null);
+        try {
+            await apiService.acceptScheduledRide(rideId, getDriverId());
+            setScheduledMsg({ type: 'success', text: `Accepted scheduled ride ${rideId}. Status set to ACCEPTED.` });
+            await fetchScheduledRides();
+        } catch (e: any) {
+            const msg = e.response?.data?.error || 'Failed to accept scheduled ride.';
+            setScheduledMsg({ type: 'error', text: msg });
+            await fetchScheduledRides();
+        }
+    };
+
+    const handleStartScheduledLifecycle = async (r: any) => {
+        setScheduledMsg(null);
+        try {
+            await apiService.approachRide(r.rideId);
+            setIsOnline(true);
+            setActiveRide({
+                rideId: r.rideId,
+                status: 'DRIVER_APPROACHING',
+                distance: r.estimatedDistanceKm ? `${r.estimatedDistanceKm} km` : 'Tracking...',
+                eta: 'Live',
+                fare: `₹${r.amount?.toFixed(2)}`,
+                pickup: r.source,
+                dropoff: r.destination,
+                rideType: r.rideType || 'LOCAL',
+                tripType: r.tripType,
+                passengerPos: r.sourceLatitude ? { lat: r.sourceLatitude, lng: r.sourceLongitude } : null,
+                destinationPos: r.destinationLatitude ? { lat: r.destinationLatitude, lng: r.destinationLongitude } : null
+            });
+            await fetchScheduledRides();
+        } catch (e: any) {
+            setScheduledMsg({ type: 'error', text: e.response?.data?.error || 'Unable to start scheduled ride.' });
+        }
+    };
+
     return (
         <div className="space-y-6">
 
             {/* Header & Status Toggle */}
             <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-surface p-6 rounded-2xl border border-white/5">
                 <div>
-                    <h2 className="text-2xl font-bold font-sans">Telemetry Uplink</h2>
-                    <p className="text-gray-400 mt-1">Status: {isOnline ? <span className="text-green-400 font-bold">ONLINE</span> : <span className="text-red-400 font-bold">OFFLINE</span>}</p>
+                    <h2 className="text-2xl font-bold font-sans flex items-center gap-3">
+                        Telemetry Uplink
+                        {driverProfile?.vehicleType && (
+                            <span className="text-xs font-mono px-2.5 py-1 rounded bg-primary/20 text-primary border border-primary/40">
+                                {driverProfile.vehicleType}
+                            </span>
+                        )}
+                    </h2>
+                    <p className="text-gray-400 mt-1 text-sm">
+                        Status: {isOnline ? <span className="text-green-400 font-bold">ONLINE</span> : <span className="text-red-400 font-bold">OFFLINE</span>}
+                        {driverProfile?.verificationStatus && (
+                            <span className="ml-4">
+                                KYC: <span className={driverProfile.verificationStatus === 'APPROVED' ? 'text-green-400 font-bold' : 'text-yellow-400 font-bold'}>{driverProfile.verificationStatus}</span>
+                            </span>
+                        )}
+                    </p>
                 </div>
 
                 <button
@@ -234,12 +320,14 @@ export default function DriverDashboard() {
                                 <span className="font-bold">{driverStats.completed}</span>
                             </div>
                             <div className="flex justify-between text-sm">
-                                <span className="text-gray-400">Active Node Time</span>
-                                <span className="font-bold">4.2 hrs</span>
+                                <span className="text-gray-400">Registered Vehicle</span>
+                                <span className="font-bold text-primary">
+                                    {driverProfile?.vehicleType || (profileLoaded ? 'Not Registered' : 'Loading...')}
+                                </span>
                             </div>
                             <div className="flex justify-between text-sm">
-                                <span className="text-gray-400">Yield / Hour</span>
-                                <span className="font-bold text-primary">₹338</span>
+                                <span className="text-gray-400">Accepted Scheduled</span>
+                                <span className="font-bold text-green-400">{myScheduled.length}</span>
                             </div>
                         </div>
                     </div>
@@ -273,11 +361,18 @@ export default function DriverDashboard() {
                     {/* Incoming Request Overlay */}
                     {request ? (
                         <div className="glass-panel p-6 border-2 border-primary bg-primary/10 shadow-[0_0_30px_rgba(0,240,255,0.2)] animate-in slide-in-from-bottom-8">
-                            <div className="flex justify-between items-center mb-6">
+                            <div className="flex justify-between items-center mb-4">
                                 <div className="flex items-center gap-2 text-primary font-bold">
                                     <Activity className="animate-pulse" /> INCOMING REQUEST
                                 </div>
-                                <div className="font-mono text-sm text-gray-400">{request.eta}</div>
+                                <div className="flex items-center gap-1.5">
+                                    {request.rideType === 'OUTSTATION' && (
+                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-secondary/30 text-secondary border border-secondary/50">
+                                            OUTSTATION {request.tripType === 'ROUND_TRIP' ? '• ROUND TRIP' : '• ONE WAY'}
+                                        </span>
+                                    )}
+                                    <span className="font-mono text-sm text-gray-400">{request.eta}</span>
+                                </div>
                             </div>
 
                             <div className="space-y-4 mb-6 relative">
@@ -318,7 +413,12 @@ export default function DriverDashboard() {
                         !activeRide && (
                             <div className="glass-panel p-10 flex flex-col items-center justify-center text-center opacity-70 animate-in fade-in zoom-in duration-500 min-h-[300px]">
                                 <LocateFixed size={48} className="text-gray-500 mb-4 animate-pulse duration-1000" />
-                                <div className="text-xl font-bold text-gray-400 uppercase tracking-widest">NO INCOMING REQUESTS</div>
+                                <div className="text-lg font-bold text-gray-300 uppercase tracking-widest">NO MATCHING RIDES AVAILABLE</div>
+                                <div className="text-xs mt-2 text-gray-400">
+                                    {driverProfile?.vehicleType
+                                        ? `Filtering for ${driverProfile.vehicleType} requests only`
+                                        : 'Waiting for compatible ride requests'}
+                                </div>
                                 <div className="text-sm mt-3 text-gray-500 font-mono flex items-center gap-2">
                                     <span className="w-2 h-2 rounded-full bg-green-500 animate-ping"></span>
                                     SCANNING SECTOR
@@ -396,6 +496,124 @@ export default function DriverDashboard() {
                     </div>
                 </div>
 
+            </div>
+
+            {/* Scheduled & Outstation Rides Section */}
+            <div className="glass-panel p-6 border border-white/10 space-y-6">
+                <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 border-b border-white/10 pb-3">
+                    <div>
+                        <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                            <Calendar className="text-primary" size={20} /> Scheduled & Outstation Rides
+                        </h3>
+                        <p className="text-xs text-gray-400 mt-1">Accept upcoming scheduled or outstation trips and manage your assigned bookings</p>
+                    </div>
+                    <button
+                        onClick={fetchScheduledRides}
+                        className="px-3 py-1.5 rounded-lg bg-surface border border-white/10 text-xs text-gray-300 hover:text-white flex items-center gap-1.5 self-start sm:self-auto">
+                        <RefreshCw size={13} /> Refresh
+                    </button>
+                </div>
+
+                {scheduledMsg && (
+                    <div className={`p-3 rounded-lg text-xs border ${scheduledMsg.type === 'success' ? 'bg-green-500/15 border-green-500/40 text-green-300' : 'bg-red-500/15 border-red-500/40 text-red-300'}`}>
+                        {scheduledMsg.text}
+                    </div>
+                )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {/* Available Scheduled Rides */}
+                    <div className="space-y-3">
+                        <h4 className="text-sm font-mono text-primary uppercase tracking-wider">Available Scheduled Rides ({availableScheduled.length})</h4>
+                        {availableScheduled.length === 0 ? (
+                            <div className="p-6 rounded-xl bg-surface/50 border border-white/5 text-center text-sm text-gray-400">
+                                No open scheduled rides available right now.
+                            </div>
+                        ) : (
+                            <div className="space-y-3">
+                                {availableScheduled.map((r: any) => (
+                                    <div key={r.rideId} className="p-4 rounded-xl bg-surface/80 border border-white/10 space-y-3">
+                                        <div className="flex justify-between items-start gap-2">
+                                            <div className="flex flex-wrap gap-1.5">
+                                                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-primary/15 text-primary border border-primary/30">
+                                                    {r.rideType || 'LOCAL'}
+                                                </span>
+                                                {r.tripType && (
+                                                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-secondary/15 text-secondary border border-secondary/30 flex items-center gap-1">
+                                                        <Compass size={11} /> {r.tripType === 'ROUND_TRIP' ? 'ROUND TRIP' : 'ONE WAY'}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <span className="font-bold text-green-400 text-base">₹{r.amount?.toFixed ? r.amount.toFixed(2) : r.amount}</span>
+                                        </div>
+                                        <div className="text-sm space-y-1">
+                                            <div className="text-gray-200"><span className="text-gray-400 text-xs">Pickup:</span> {r.source}</div>
+                                            <div className="text-gray-200"><span className="text-gray-400 text-xs">Destination:</span> {r.destination}</div>
+                                        </div>
+                                        <div className="flex flex-wrap justify-between gap-2 text-xs text-gray-400 bg-black/30 p-2.5 rounded-lg">
+                                            <span className="flex items-center gap-1">
+                                                <Clock size={12} className="text-primary" />
+                                                {r.scheduledPickupTime ? r.scheduledPickupTime.replace('T', ' ').slice(0, 16) : 'N/A'}
+                                            </span>
+                                            {r.returnDate && <span>Return: {r.returnDate}</span>}
+                                            {r.estimatedDistanceKm && <span>Est: {r.estimatedDistanceKm} km</span>}
+                                        </div>
+                                        <button
+                                            onClick={() => handleAcceptScheduledRide(r.rideId)}
+                                            className="w-full py-2.5 rounded-lg bg-primary text-black font-bold text-xs uppercase tracking-wider hover:bg-white transition-all shadow-[0_0_12px_rgba(0,240,255,0.25)]">
+                                            Accept Scheduled Ride
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* My Accepted Scheduled Rides */}
+                    <div className="space-y-3">
+                        <h4 className="text-sm font-mono text-green-400 uppercase tracking-wider">My Accepted Scheduled Rides ({myScheduled.length})</h4>
+                        {myScheduled.length === 0 ? (
+                            <div className="p-6 rounded-xl bg-surface/50 border border-white/5 text-center text-sm text-gray-400">
+                                You have not accepted any scheduled rides yet.
+                            </div>
+                        ) : (
+                            <div className="space-y-3">
+                                {myScheduled.map((r: any) => (
+                                    <div key={r.rideId} className="p-4 rounded-xl bg-surface/80 border border-green-500/20 space-y-3">
+                                        <div className="flex justify-between items-start gap-2">
+                                            <div className="flex flex-wrap gap-1.5">
+                                                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-primary/15 text-primary border border-primary/30">
+                                                    {r.rideType || 'LOCAL'}
+                                                </span>
+                                                <span className={`text-[11px] font-bold px-2 py-0.5 rounded ${r.status === 'ACCEPTED' ? 'bg-green-500/20 text-green-400' : 'bg-blue-500/20 text-blue-300'}`}>
+                                                    {r.status}
+                                                </span>
+                                            </div>
+                                            <span className="font-bold text-green-400 text-base">₹{r.amount?.toFixed ? r.amount.toFixed(2) : r.amount}</span>
+                                        </div>
+                                        <div className="text-sm space-y-1">
+                                            <div className="text-gray-200"><span className="text-gray-400 text-xs">Pickup:</span> {r.source}</div>
+                                            <div className="text-gray-200"><span className="text-gray-400 text-xs">Destination:</span> {r.destination}</div>
+                                        </div>
+                                        <div className="flex flex-wrap justify-between gap-2 text-xs text-gray-400 bg-black/30 p-2.5 rounded-lg">
+                                            <span className="flex items-center gap-1">
+                                                <Clock size={12} className="text-green-400" />
+                                                {r.scheduledPickupTime ? r.scheduledPickupTime.replace('T', ' ').slice(0, 16) : 'N/A'}
+                                            </span>
+                                            {r.returnDate && <span>Return: {r.returnDate}</span>}
+                                        </div>
+                                        {r.status === 'ACCEPTED' && (
+                                            <button
+                                                onClick={() => handleStartScheduledLifecycle(r)}
+                                                className="w-full py-2.5 rounded-lg bg-yellow-500 text-black font-bold text-xs uppercase tracking-wider hover:bg-yellow-400 transition-all">
+                                                Begin Pickup Approach
+                                            </button>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
             </div>
         </div>
     );

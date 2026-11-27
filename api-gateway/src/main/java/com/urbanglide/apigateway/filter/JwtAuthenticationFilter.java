@@ -126,17 +126,28 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             }
 
             // Role-Based Authorization Enforcement
-            if (path.startsWith("/api/drivers/approve") && !"ADMIN".equalsIgnoreCase(role)) {
-                return onError(exchange, "Insufficient permissions", HttpStatus.FORBIDDEN);
-            }
-            if (path.startsWith("/api/drivers/reject") && !"ADMIN".equalsIgnoreCase(role)) {
-                return onError(exchange, "Insufficient permissions", HttpStatus.FORBIDDEN);
-            }
-            if (path.startsWith("/api/rides/accept") && !"DRIVER".equalsIgnoreCase(role)
+            if ((path.startsWith("/api/drivers/approve")
+                    || path.startsWith("/api/drivers/reject")
+                    || path.startsWith("/api/drivers/all")
+                    || path.startsWith("/api/rides/all")
+                    || path.startsWith("/api/rides/clearstale")
+                    || path.startsWith("/api/payments/all")
+                    || path.startsWith("/api/auth/users"))
                     && !"ADMIN".equalsIgnoreCase(role)) {
                 return onError(exchange, "Insufficient permissions", HttpStatus.FORBIDDEN);
             }
-            if (path.startsWith("/api/auth/users") && !"ADMIN".equalsIgnoreCase(role)) {
+            if ((path.startsWith("/api/rides/accept")
+                    || path.startsWith("/api/rides/scheduled/accept")
+                    || path.startsWith("/api/rides/requested")
+                    || path.startsWith("/api/rides/scheduled/available")
+                    || path.startsWith("/api/rides/driver")
+                    || path.startsWith("/api/rides/scheduled/driver")
+                    || path.startsWith("/api/rides/approach")
+                    || path.startsWith("/api/rides/arrive")
+                    || path.startsWith("/api/rides/start")
+                    || path.startsWith("/api/rides/complete"))
+                    && !"DRIVER".equalsIgnoreCase(role)
+                    && !"ADMIN".equalsIgnoreCase(role)) {
                 return onError(exchange, "Insufficient permissions", HttpStatus.FORBIDDEN);
             }
 

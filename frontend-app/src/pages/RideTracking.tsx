@@ -18,6 +18,8 @@ export default function RideTracking() {
     const [passengerPos, setPassengerPos] = useState<{ lat: number, lng: number } | null>(null);
     const [destinationPos, setDestinationPos] = useState<{ lat: number, lng: number } | null>(null);
     const [driverPos, setDriverPos] = useState<{ lat: number, lng: number } | null>(null);
+    const [rideDetails, setRideDetails] = useState<any>(null);
+    const [driverInfo, setDriverInfo] = useState<any>(null);
 
     useEffect(() => {
         const fetchState = async () => {
@@ -25,6 +27,8 @@ export default function RideTracking() {
                 const res = await apiService.getLiveTracker(id || '');
                 if (res.data && res.data.ride) {
                     const rideStatus = String(res.data.ride.status || '').trim().toUpperCase();
+                    setRideDetails(res.data.ride);
+                    setDriverInfo(res.data.driverInfo || null);
                     setAmount(res.data.ride.amount);
 
                     if (res.data.ride.sourceLatitude) setPassengerPos({ lat: res.data.ride.sourceLatitude, lng: res.data.ride.sourceLongitude });
@@ -145,16 +149,35 @@ export default function RideTracking() {
                     </div>
 
                     {(status >= 1 && status < 5) && (
-                        <div className="mt-12 p-4 border border-white/10 rounded-xl bg-surface/50">
-                            <div className="flex items-center gap-4">
-                                <div className="w-12 h-12 rounded-full bg-gray-800 flex items-center justify-center">
-                                    <ShieldCheck className="text-secondary" />
+                        <div className="mt-8 p-4 border border-green-500/30 rounded-xl bg-surface/60 space-y-2">
+                            {status === 1 && (
+                                <div className="text-xs font-bold text-green-400">
+                                    Your ride has been accepted! Your driver is assigned.
                                 </div>
-                                <div>
-                                    <div className="font-bold">Driver Identity Verified</div>
-                                    <div className="text-sm text-gray-400">Arriving shortly to your location.</div>
+                            )}
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-full bg-gray-800 flex items-center justify-center shrink-0">
+                                    <ShieldCheck className="text-secondary" size={20} />
+                                </div>
+                                <div className="text-xs space-y-0.5">
+                                    <div className="font-bold text-white text-sm">
+                                        {driverInfo?.driverName || rideDetails?.driverName || rideDetails?.driverId || 'Assigned Driver'}
+                                    </div>
+                                    <div className="text-gray-400 font-mono">
+                                        ID: {driverInfo?.driverId || rideDetails?.driverId}
+                                    </div>
+                                    <div className="text-gray-300">
+                                        {driverInfo?.vehicleType || rideDetails?.driverVehicleType || rideDetails?.vehicleType || 'CAR'}
+                                        {(driverInfo?.vehicleNumber || rideDetails?.driverVehicleNumber) ? ` • ${driverInfo?.vehicleNumber || rideDetails?.driverVehicleNumber}` : ''}
+                                    </div>
                                 </div>
                             </div>
+                            {rideDetails && (
+                                <div className="text-[11px] text-gray-400 pt-2 border-t border-white/10 space-y-0.5">
+                                    <div className="truncate">From: {rideDetails.source}</div>
+                                    <div className="truncate">To: {rideDetails.destination}</div>
+                                </div>
+                            )}
                         </div>
                     )}
 

@@ -34,6 +34,11 @@ public class PaymentServiceApplication {
         return ResponseEntity.ok(response);
     }
 
+    @GetMapping("/all")
+    public ResponseEntity<?> getAllPayments() {
+        return ResponseEntity.ok(paymentRepository.findAll());
+    }
+
     @PostMapping("/process")
     public ResponseEntity<Map<String, Object>> processPayment(@RequestParam("rideId") String rideId,
             @RequestParam("amount") java.math.BigDecimal amount) {

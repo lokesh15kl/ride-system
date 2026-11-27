@@ -57,7 +57,11 @@ class RideServiceApplicationTests {
 
         Map<String, Object> driverStatus = new HashMap<>();
         driverStatus.put("driverId", "driver1");
+        driverStatus.put("name", "Driver One");
         driverStatus.put("status", "AVAILABLE");
+        driverStatus.put("verificationStatus", "APPROVED");
+        driverStatus.put("vehicleType", "CAR");
+        driverStatus.put("vehicleNumber", "KA03CR1234");
         driverStatus.put("latitude", 16.5);
         driverStatus.put("longitude", 80.6);
         Mockito.when(driverClient.getDriverStatus(anyString()))
@@ -352,5 +356,369 @@ class RideServiceApplicationTests {
     void testTrackRide_NotFound() throws Exception {
         mockMvc.perform(get("/api/rides/track/NONEXISTENT"))
                 .andExpect(status().isNotFound());
+    }
+
+    // ======= SCHEDULED RIDE TESTS =======
+
+    @Test
+    @Order(60)
+    void testScheduledRideCreation_Success() throws Exception {
+        String futurePickup = java.time.LocalDateTime.now().plusDays(2).withNano(0).toString();
+        String body = String.format(
+                "{\"userId\":\"rider1\",\"source\":\"Benz Circle\",\"destination\":\"Airport\",\"vehicleType\":\"CAR\",\"scheduledPickupTime\":\"%s\"}",
+                futurePickup);
+
+        mockMvc.perform(post("/api/rides/scheduled/book")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ride.bookingType").value("SCHEDULED"))
+                .andExpect(jsonPath("$.ride.rideType").value("LOCAL"))
+                .andExpect(jsonPath("$.ride.status").value("SCHEDULED"))
+                .andExpect(jsonPath("$.ride.amount").isNumber());
+    }
+
+    @Test
+    @Order(61)
+    void testScheduledRide_PastDateTime_Rejected() throws Exception {
+        String pastPickup = java.time.LocalDateTime.now().minusHours(2).withNano(0).toString();
+        String body = String.format(
+                "{\"userId\":\"rider1\",\"source\":\"Benz Circle\",\"destination\":\"Airport\",\"vehicleType\":\"CAR\",\"scheduledPickupTime\":\"%s\"}",
+                pastPickup);
+
+        mockMvc.perform(post("/api/rides/scheduled/book")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Scheduled pickup time must be in the future"));
+    }
+
+    @Test
+    @Order(62)
+    void testScheduledRide_AvailableAndSingleDriverAcceptAndUserVisibility() throws Exception {
+        String futurePickup = java.time.LocalDateTime.now().plusDays(1).withNano(0).toString();
+        String body = String.format(
+                "{\"userId\":\"sched_user\",\"source\":\"Station\",\"destination\":\"Mall\",\"vehicleType\":\"CAR\",\"scheduledPickupTime\":\"%s\"}",
+                futurePickup);
+
+        var createRes = mockMvc.perform(post("/api/rides/scheduled/book")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        String rideId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(createRes.getResponse().getContentAsString())
+                .get("ride").get("rideId").asText();
+
+        // Visible to drivers
+        mockMvc.perform(get("/api/rides/scheduled/available"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].rideId").value(rideId));
+
+        // First driver accepts -> 200, status ACCEPTED (NOT IN_PROGRESS)
+        mockMvc.perform(post("/api/rides/scheduled/accept")
+                        .param("rideId", rideId)
+                        .param("driverId", "driver1")
+                        .header("X-User-Id", "driver1")
+                        .header("X-User-Role", "DRIVER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.driverId").value("driver1"));
+
+        // Second driver tries to accept -> 409 Conflict
+        mockMvc.perform(post("/api/rides/scheduled/accept")
+                        .param("rideId", rideId)
+                        .param("driverId", "driver2")
+                        .header("X-User-Id", "driver2")
+                        .header("X-User-Role", "DRIVER"))
+                .andExpect(status().isConflict());
+
+        // User can see assigned driver
+        mockMvc.perform(get("/api/rides/scheduled/user")
+                        .param("userId", "sched_user"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].driverId").value("driver1"))
+                .andExpect(jsonPath("$[0].status").value("ACCEPTED"));
+    }
+
+    // ======= OUTSTATION RIDE TESTS =======
+
+    @Test
+    @Order(70)
+    void testOutstationOneWayBooking_SuccessAndBackendFare() throws Exception {
+        String futurePickup = java.time.LocalDateTime.now().plusDays(3).withNano(0).toString();
+        String body = String.format(
+                "{\"userId\":\"out_user1\",\"source\":\"Vijayawada\",\"destination\":\"Hyderabad\",\"vehicleType\":\"CAR\",\"bookingType\":\"SCHEDULED\",\"tripType\":\"ONE_WAY\",\"scheduledPickupTime\":\"%s\"}",
+                futurePickup);
+
+        mockMvc.perform(post("/api/rides/outstation/book")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ride.rideType").value("OUTSTATION"))
+                .andExpect(jsonPath("$.ride.tripType").value("ONE_WAY"))
+                .andExpect(jsonPath("$.ride.amount").value(2410.0)); // 250 + (120 * 18) = 2410.00
+    }
+
+    @Test
+    @Order(71)
+    void testOutstationRoundTripBooking_SuccessAndDoubleFare() throws Exception {
+        String futurePickup = java.time.LocalDateTime.now().plusDays(3).withNano(0).toString();
+        String returnDate = java.time.LocalDate.now().plusDays(5).toString();
+        String body = String.format(
+                "{\"userId\":\"out_user2\",\"source\":\"Vijayawada\",\"destination\":\"Tirupati\",\"vehicleType\":\"CAR\",\"bookingType\":\"SCHEDULED\",\"tripType\":\"ROUND_TRIP\",\"scheduledPickupTime\":\"%s\",\"returnDate\":\"%s\"}",
+                futurePickup, returnDate);
+
+        mockMvc.perform(post("/api/rides/outstation/book")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ride.rideType").value("OUTSTATION"))
+                .andExpect(jsonPath("$.ride.tripType").value("ROUND_TRIP"))
+                .andExpect(jsonPath("$.ride.returnDate").value(returnDate))
+                .andExpect(jsonPath("$.ride.amount").value(4820.0)); // (250 + 120*18) * 2.0 = 4820.00
+    }
+
+    @Test
+    @Order(72)
+    void testOutstationRoundTrip_InvalidReturnDate_Rejected() throws Exception {
+        String futurePickup = java.time.LocalDateTime.now().plusDays(5).withNano(0).toString();
+        String invalidReturnDate = java.time.LocalDate.now().plusDays(4).toString();
+        String body = String.format(
+                "{\"userId\":\"out_user3\",\"source\":\"Vijayawada\",\"destination\":\"Chennai\",\"vehicleType\":\"CAR\",\"bookingType\":\"SCHEDULED\",\"tripType\":\"ROUND_TRIP\",\"scheduledPickupTime\":\"%s\",\"returnDate\":\"%s\"}",
+                futurePickup, invalidReturnDate);
+
+        mockMvc.perform(post("/api/rides/outstation/book")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Return date must be after departure date"));
+    }
+
+    // ======= DASHBOARD SYNC & AUTHORIZATION TESTS =======
+
+    @Test
+    @Order(80)
+    void testPassengerSummaryAndLifecycleSync() throws Exception {
+        // 1. Book instant ride
+        var bookRes = mockMvc.perform(post("/api/rides/book")
+                        .param("userId", "sync_rider")
+                        .param("source", "Origin")
+                        .param("destination", "Dest")
+                        .param("vehicleType", "CAR"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        String rideId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(bookRes.getResponse().getContentAsString())
+                .get("ride").get("rideId").asText();
+
+        // Summary: total=1, active=1, completed=0
+        mockMvc.perform(get("/api/rides/user/summary").header("X-User-Id", "sync_rider"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalRides").value(1))
+                .andExpect(jsonPath("$.activeRides").value(1))
+                .andExpect(jsonPath("$.completedRides").value(0));
+
+        // 2. Driver accepts -> acceptedAt & driverInfo populated
+        mockMvc.perform(post("/api/rides/accept")
+                        .param("rideId", rideId)
+                        .param("driverId", "driver1")
+                        .header("X-User-Id", "driver1")
+                        .header("X-User-Role", "DRIVER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.driverId").value("driver1"))
+                .andExpect(jsonPath("$.acceptedAt").exists());
+
+        mockMvc.perform(get("/api/rides/track/{rideId}", rideId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.driverInfo.driverId").value("driver1"));
+
+        // 3. Approach -> Arrive -> Start -> Complete
+        mockMvc.perform(post("/api/rides/approach").param("rideId", rideId)
+                        .header("X-User-Id", "driver1").header("X-User-Role", "DRIVER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DRIVER_APPROACHING"));
+
+        mockMvc.perform(post("/api/rides/arrive").param("rideId", rideId)
+                        .header("X-User-Id", "driver1").header("X-User-Role", "DRIVER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DRIVER_ARRIVED"));
+
+        mockMvc.perform(post("/api/rides/start").param("rideId", rideId)
+                        .header("X-User-Id", "driver1").header("X-User-Role", "DRIVER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
+
+        mockMvc.perform(post("/api/rides/complete").param("rideId", rideId).param("driverId", "driver1")
+                        .header("X-User-Id", "driver1").header("X-User-Role", "DRIVER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ride.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.ride.paymentStatus").value("PAID"));
+
+        // 4. Summary updates: active=0, completed=1 & appears in /user/completed
+        mockMvc.perform(get("/api/rides/user/summary").header("X-User-Id", "sync_rider"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalRides").value(1))
+                .andExpect(jsonPath("$.activeRides").value(0))
+                .andExpect(jsonPath("$.completedRides").value(1));
+
+        mockMvc.perform(get("/api/rides/user/completed").header("X-User-Id", "sync_rider"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].rideId").value(rideId))
+                .andExpect(jsonPath("$[0].paymentStatus").value("PAID"));
+    }
+
+    @Test
+    @Order(81)
+    void testPassengerIsolation_CannotViewOtherPassengersRides() throws Exception {
+        createRide("REQUESTED", null); // belongs to rider1
+
+        mockMvc.perform(get("/api/rides/user")
+                        .param("userId", "rider1")
+                        .header("X-User-Id", "other_rider")
+                        .header("X-User-Role", "RIDER"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/rides/user/summary")
+                        .param("userId", "rider1")
+                        .header("X-User-Id", "other_rider")
+                        .header("X-User-Role", "RIDER"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @Order(82)
+    void testUnauthorizedDriver_CannotUpdateRideStatus() throws Exception {
+        Ride ride = createRide("ACCEPTED", "driver1");
+
+        mockMvc.perform(post("/api/rides/approach")
+                        .param("rideId", ride.getRideId())
+                        .header("X-User-Id", "driver2")
+                        .header("X-User-Role", "DRIVER"))
+                .andExpect(status().isForbidden());
+    }
+
+    // ======= STRICT VEHICLE MATCHING & ISOLATION TESTS =======
+
+    private void mockDriverProfile(String driverId, String vehicleType, String verificationStatus, String status) {
+        Map<String, Object> profile = new HashMap<>();
+        profile.put("driverId", driverId);
+        profile.put("name", driverId);
+        profile.put("vehicleType", vehicleType);
+        profile.put("verificationStatus", verificationStatus);
+        profile.put("status", status);
+        profile.put("vehicleNumber", "KA01TEST");
+        Mockito.when(driverClient.getDriverStatus(driverId)).thenReturn(profile);
+    }
+
+    @Test
+    @Order(90)
+    void testStrictVehicleVisibilityMatrix_BikeAutoCar() throws Exception {
+        // Create 1 BIKE, 1 AUTO, 1 CAR ride
+        Ride bikeRide = createRide("REQUESTED", null);
+        bikeRide.setVehicleType("BIKE");
+        rideRepository.save(bikeRide);
+
+        Ride autoRide = createRide("REQUESTED", null);
+        autoRide.setVehicleType("AUTO");
+        rideRepository.save(autoRide);
+
+        Ride carRide = createRide("REQUESTED", null);
+        carRide.setVehicleType("CAR");
+        rideRepository.save(carRide);
+
+        mockDriverProfile("bike_drv", "BIKE", "APPROVED", "AVAILABLE");
+        mockDriverProfile("auto_drv", "AUTO", "APPROVED", "AVAILABLE");
+        mockDriverProfile("car_drv", "CAR", "APPROVED", "AVAILABLE");
+
+        // BIKE driver sees ONLY BIKE ride
+        mockMvc.perform(get("/api/rides/requested").header("X-User-Id", "bike_drv").header("X-User-Role", "DRIVER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].vehicleType").value("BIKE"));
+
+        // AUTO driver sees ONLY AUTO ride
+        mockMvc.perform(get("/api/rides/requested").header("X-User-Id", "auto_drv").header("X-User-Role", "DRIVER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].vehicleType").value("AUTO"));
+
+        // CAR driver sees ONLY CAR ride
+        mockMvc.perform(get("/api/rides/requested").header("X-User-Id", "car_drv").header("X-User-Role", "DRIVER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].vehicleType").value("CAR"));
+    }
+
+    @Test
+    @Order(91)
+    void testDriverAccept_VehicleMismatch_Rejected403() throws Exception {
+        Ride bikeRide = createRide("REQUESTED", null);
+        bikeRide.setVehicleType("BIKE");
+        rideRepository.save(bikeRide);
+
+        mockDriverProfile("auto_drv", "AUTO", "APPROVED", "AVAILABLE");
+
+        mockMvc.perform(post("/api/rides/accept")
+                        .param("rideId", bikeRide.getRideId())
+                        .header("X-User-Id", "auto_drv")
+                        .header("X-User-Role", "DRIVER"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error", containsString("Vehicle type mismatch")));
+    }
+
+    @Test
+    @Order(92)
+    void testDriverAccept_PendingKycAndUnavailable_Rejected403() throws Exception {
+        Ride carRide = createRide("REQUESTED", null);
+
+        mockDriverProfile("pending_drv", "CAR", "PENDING", "AVAILABLE");
+        mockMvc.perform(post("/api/rides/accept")
+                        .param("rideId", carRide.getRideId())
+                        .header("X-User-Id", "pending_drv")
+                        .header("X-User-Role", "DRIVER"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Driver KYC is not approved"));
+
+        mockDriverProfile("busy_drv", "CAR", "APPROVED", "ON_RIDE");
+        mockMvc.perform(post("/api/rides/accept")
+                        .param("rideId", carRide.getRideId())
+                        .header("X-User-Id", "busy_drv")
+                        .header("X-User-Role", "DRIVER"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Driver is not available to accept rides"));
+    }
+
+    @Test
+    @Order(93)
+    void testDriverIsolation_CannotViewOtherDriversAssignedRides() throws Exception {
+        createRide("ACCEPTED", "driver1");
+
+        mockMvc.perform(get("/api/rides/driver")
+                        .param("driverId", "driver1")
+                        .header("X-User-Id", "driver2")
+                        .header("X-User-Role", "DRIVER"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/rides/scheduled/driver")
+                        .param("driverId", "driver1")
+                        .header("X-User-Id", "driver2")
+                        .header("X-User-Role", "DRIVER"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @Order(94)
+    void testEmptySummary_ReturnsZeros() throws Exception {
+        mockMvc.perform(get("/api/rides/user/summary").header("X-User-Id", "brand_new_rider"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalRides").value(0))
+                .andExpect(jsonPath("$.scheduledRides").value(0))
+                .andExpect(jsonPath("$.activeRides").value(0))
+                .andExpect(jsonPath("$.completedRides").value(0));
     }
 }
