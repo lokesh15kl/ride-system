@@ -30,6 +30,12 @@ management:
       exposure:
         include: health,info
 
+logging:
+  file:
+    name: ${RIDE_LOG_FILE:}
+  pattern:
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+
 urbanglide:
   pricing:
     local:

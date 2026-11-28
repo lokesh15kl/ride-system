@@ -110,3 +110,37 @@ jmeter -n -t tests/ps018-load-test.jmx -l tests/results.jtl
    npm run dev
    ```
 4. **Access the application** at `http://localhost:5173`.
+
+## 9. Sidecar Pattern Implementation (`urbanglide_ride_sidecar`)
+To decouple observability, health probing, and structured log aggregation from core ride-booking business logic, `ride-service` runs alongside a dedicated companion **Sidecar container** (`urbanglide_ride_sidecar`) in [docker-compose.yml](docker-compose.yml).
+
+### Architecture Diagram
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│                       Docker Compose Pod / Network                      │
+│                                                                         │
+│  ┌────────────────────────────────┐     ┌────────────────────────────┐  │
+│  │  Main Container: ride-service  │     │ Sidecar: ride-sidecar      │  │
+│  │  (urbanglide_ride :8083)       │     │ (urbanglide_ride_sidecar   │  │
+│  │                                │     │  :8093)                    │  │
+│  │  • Ride Booking & Dispatch     │     │                            │  │
+│  │  • Scheduled & Outstation      │     │ • Tails /var/log/urbanglide│  │
+│  │  • Writes structured logs      │     │ • Probes /actuator/health  │  │
+│  └──────────┬─────────────┬───────┘     │ • Exposes telemetry JSON   │  │
+│             │             │             └──────▲──────────────▲──────┘  │
+│             │             │ HTTP GET /health   │              │         │
+│             │             └────────────────────┘              │         │
+│             ▼                                                 │ :ro     │
+│      ┌────────────────────────────────────────────────────────┴──────┐  │
+│      │          Shared Volume: ride_logs (/var/log/urbanglide)       │  │
+│      └───────────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+### Live Demo Endpoints
+- **Sidecar Telemetry & Health Probe**: `http://localhost:8093/sidecar/status` (returns `ride-service` health, probe latency in ms, log level counts, and recent log lines)
+- **Sidecar Log Stream Snapshot**: `http://localhost:8093/sidecar/logs` (returns latest tailed lines from `/var/log/urbanglide/ride-service.log`)
+- **Live Sidecar Console Logs**:
+  ```bash
+  docker logs -f urbanglide_ride_sidecar
+  ```

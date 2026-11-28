@@ -1,0 +1,44 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: ride-service
+  datasource:
+    url: jdbc:postgresql://localhost:5432/urbanride_db
+    username: admin
+    password: password
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+eureka:
+  instance:
+    prefer-ip-address: true
+    status-page-url: http://localhost:${server.port}/swagger-ui/index.html
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+urbanglide:
+  pricing:
+    local:
+      base-fare: 50.0
+      rate-per-km: 15.0
+      default-distance-km: 5.0
+    outstation:
+      base-fare: 250.0
+      rate-per-km: 18.0
+      default-distance-km: 120.0
+      min-billable-km: 50.0
+      round-trip-multiplier: 2.0

@@ -1,4 +1,4 @@
-﻿services:
+services:
   postgres:
     image: postgres:15-alpine
     container_name: urbanride_postgres
@@ -76,6 +76,7 @@
 
   ride-service:
     image: urbanglide-ride-service:local
+    build: ./ride-service
     container_name: urbanglide_ride
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-urbanride_db}
@@ -83,12 +84,33 @@
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-password}
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
       EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+      RIDE_LOG_FILE: /var/log/urbanglide/ride-service.log
+    volumes:
+      - ride_logs:/var/log/urbanglide
     ports:
       - "8083:8083"
     depends_on:
       postgres:
         condition: service_healthy
       eureka-server:
+        condition: service_started
+    restart: unless-stopped
+
+  ride-sidecar:
+    image: urbanglide-ride-sidecar:local
+    build: ./ride-sidecar
+    container_name: urbanglide_ride_sidecar
+    environment:
+      TARGET_HEALTH_URL: http://ride-service:8083/actuator/health
+      LOG_FILE_PATH: /var/log/urbanglide/ride-service.log
+      SIDECAR_PORT: "8093"
+      PROBE_INTERVAL_SEC: "5"
+    volumes:
+      - ride_logs:/var/log/urbanglide:ro
+    ports:
+      - "8093:8093"
+    depends_on:
+      ride-service:
         condition: service_started
     restart: unless-stopped
 
@@ -112,3 +134,4 @@
 
 volumes:
   postgres_data:
+  ride_logs:
